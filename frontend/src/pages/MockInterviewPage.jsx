@@ -1307,6 +1307,7 @@ export default function MockInterviewPage({ user, token }) {
               onLogAdded={(log) => setProctorLogs((prev) => [...prev, log])}
               isListening={isListening}
               interviewState={interviewState}
+              socket={socket}
             />
 
             <div className="bg-white p-4 rounded-xl border border-cream-300 shadow-paper space-y-2.5">

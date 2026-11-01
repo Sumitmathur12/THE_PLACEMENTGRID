@@ -14,8 +14,14 @@ export const connectDB = async () => {
 
   try {
     console.log(`Attempting connection to MongoDB at: ${maskMongoUri(connUri)}`);
-    const conn = await mongoose.connect(connUri, { serverSelectionTimeoutMS: 5000 });
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
+    const conn = await mongoose.connect(connUri, {
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: 50, // Connection pool scaling for concurrent student traffic
+      minPoolSize: 10,  // Keep warm connections ready for low-latency queries
+      socketTimeoutMS: 45000,
+      connectTimeoutMS: 10000,
+    });
+    console.log(`MongoDB Connected: ${conn.connection.host} [Pool: max 50 / min 10]`);
 
     // Drop legacy unique index on domain field in roadmaps collection if exists
     try {

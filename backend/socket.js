@@ -97,6 +97,15 @@ Candidate Answer: ${cleanAnswer}`;
       }
     });
 
+    // Real-time Camera & Integrity Proctoring telemetry over WebSockets
+    socket.on('proctor_alert', (alertData) => {
+      console.log(`[Socket.io Proctor] Event from ${socket.id}: [${alertData?.event || 'UNKNOWN'}] ${alertData?.details || ''}`);
+      socket.emit('proctor_ack', {
+        status: 'logged',
+        event: alertData?.event,
+        receivedAt: new Date().toISOString()
+      });
+    });
 
     socket.on('disconnect', () => {
       console.log(`[Socket.io] Client disconnected: ${socket.id}`);
