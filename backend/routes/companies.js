@@ -4,35 +4,54 @@ import { getCompanyProfile, getRoleCompanyProfile, getRoleCompanyRoadmap, getRol
 import { getEmbedding } from '../services/embeddingService.js';
 import { requireAuth } from './auth.js';
 import { getUnsplashImage } from '../services/unsplashService.js';
+import { getCache, setCache, delCache, CACHE_TTL } from '../services/cacheService.js';
 
 const router = express.Router();
 
-// Get all companies
-router.get('/', async (req, res) => {
+// Get all companies (cached with 1-hour TTL)
+router.get('/', async (req, res, next) => {
   try {
-    const companies = await Company.find().sort({ name: 1 });
+    const cached = getCache('all_companies');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+    const companies = await Company.find().sort({ name: 1 }).lean();
+    setCache('all_companies', companies, 3600);
+    res.setHeader('X-Cache', 'MISS');
     return res.json(companies);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 
 // Get company by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req, res, next) => {
   try {
-    const company = await Company.findById(req.params.id);
+    const company = await Company.findById(req.params.id).lean();
     if (!company) return res.status(404).json({ error: 'Company not found.' });
     return res.json(company);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 
-// Search and retrieve company detail (with RAG context retrieval)
-router.get('/detail/:name', async (req, res) => {
+// Search and retrieve company detail (with RAG context retrieval & 24h cache)
+router.get('/detail/:name', async (req, res, next) => {
   const { name } = req.params;
+  const cacheKey = `company_detail_${name.toLowerCase().trim()}`;
   try {
-    let company = await Company.findOne({ name: new RegExp(`^${name}$`, 'i') });
+    const isRefresh = req.query.refresh === 'true';
+    if (!isRefresh) {
+      const cached = getCache(cacheKey);
+      if (cached) {
+        res.setHeader('X-Cache', 'HIT');
+        return res.json(cached);
+      }
+    }
+    res.setHeader('X-Cache', 'MISS');
+
+    let company = await Company.findOne({ name: new RegExp(`^${name}$`, 'i') }).lean();
     
     // RAG AI profiling
     const profile = await getCompanyProfile(name);
@@ -41,24 +60,26 @@ router.get('/detail/:name', async (req, res) => {
     const coverImage = await getUnsplashImage(name);
 
     if (!company) {
-      // Create a temporary unverified stub
-      company = new Company({
+      company = {
         name,
         verified: false,
         timeline: 'N/A',
         collegeCutoff: 'Not available',
         placementStats: { placedCount: 0, avgPackage: 'N/A', details: 'AI generated profile.' }
-      });
+      };
     }
 
-    return res.json({
+    const payload = {
       company,
       profile: profile.content,
       citations: profile.citations,
       coverImage
-    });
+    };
+
+    setCache(cacheKey, payload, CACHE_TTL.COMPANY_PROFILE);
+    return res.json(payload);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 
@@ -98,13 +119,14 @@ router.post('/upvote/:id', async (req, res) => {
 });
 
 // Add new company with dynamic RAG profile & caching
-router.post('/add', requireAuth, async (req, res) => {
+router.post('/add', requireAuth, async (req, res, next) => {
   const { name, timeline, collegeCutoff, placedCount, avgPackage, details } = req.body;
   if (!name) {
     return res.status(400).json({ error: 'Company name is required.' });
   }
 
   try {
+    delCache('all_companies');
     const trimmedName = name.trim();
     const baseName = trimmedName.split('_')[0].trim();
 
@@ -220,13 +242,27 @@ router.post('/:id/role-profile', requireAuth, async (req, res) => {
 });
 
 // Generate and connect roadmap for a company-role
-router.post('/:id/role-roadmap', requireAuth, async (req, res) => {
+router.post('/:id/role-roadmap', requireAuth, async (req, res, next) => {
   const { id } = req.params;
-  const { role } = req.body;
+  const { role, regenerate } = req.body;
 
   if (!role) {
     return res.status(400).json({ error: 'Role is required.' });
   }
+
+  const userBranch = req.user.branch || 'General';
+  const cacheKey = `role_roadmap_${id}_${role.toLowerCase().trim()}_${userBranch.toLowerCase().trim()}`;
+
+  if (regenerate) {
+    delCache(cacheKey);
+  } else {
+    const cached = getCache(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+  }
+  res.setHeader('X-Cache', 'MISS');
 
   try {
     const company = await Company.findById(id);
@@ -742,14 +778,16 @@ router.post('/:id/role-roadmap', requireAuth, async (req, res) => {
       await roadmap.save();
     }
 
-    return res.json({
+    const payload = {
       success: true,
       roadmap,
       aiNotes: cleanContent,
       citations: generatedRoadmap.citations
-    });
+    };
+    setCache(cacheKey, payload, CACHE_TTL.ROLE_ROADMAP);
+    return res.json(payload);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 

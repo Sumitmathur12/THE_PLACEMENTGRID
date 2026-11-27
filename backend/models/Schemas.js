@@ -17,6 +17,7 @@ const UserSchema = new mongoose.Schema({
   totalQuestionsAttempted: { type: Number, default: 0 },
   weeklyScore: { type: Number, default: 0 },
   allTimeScore: { type: Number, default: 0 },
+  prepScore: { type: Number, default: 0 },
   roadmapCompletionPct: { type: Number, default: 0 },
   targetRole: { type: String, default: '' },
   // Weekly breakdown numbers (cached alongside weeklyScore) — used to power
@@ -89,6 +90,7 @@ const RoadmapSchema = new mongoose.Schema({
   domain: { type: String, required: true }, // e.g. 'SDE', 'Data Analyst', 'Product'
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', default: null },
+  company: { type: String, default: '' },
   role: { type: String, default: '' },
   weeks: [{
     weekNumber: Number,
@@ -270,6 +272,8 @@ const KnowledgeBaseSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Create indexes for high-concurrency lookups and query scaling
+UserSchema.index({ leaderboardOptIn: 1, weeklyScore: -1 });
+UserSchema.index({ leaderboardOptIn: 1, prepScore: -1 });
 KnowledgeBaseSchema.index({ content: 'text', title: 'text' });
 QuestionSchema.index({ category: 1, difficulty: 1 });
 QuestionSchema.index({ category: 1, origin: 1 });
@@ -283,6 +287,7 @@ SpacedRepetitionSchema.index({ userId: 1, nextReviewDate: 1 });
 RoadmapSchema.index({ domain: 1 });
 RoadmapSchema.index({ userId: 1 });
 RoadmapSchema.index({ companyId: 1 });
+RoadmapSchema.index({ userId: 1, company: 1, role: 1 });
 InterviewExperienceSchema.index({ company: 1, role: 1 });
 InterviewExperienceSchema.index({ date: -1 });
 
@@ -322,6 +327,7 @@ const BookmarkedQuestionSchema = new mongoose.Schema({
   bookmarkedAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 BookmarkedQuestionSchema.index({ userId: 1, questionId: 1 }, { unique: true });
+BookmarkedQuestionSchema.index({ userId: 1, category: 1 });
 
 export const BookmarkedQuestion = mongoose.model('BookmarkedQuestion', BookmarkedQuestionSchema);
 
@@ -340,7 +346,7 @@ const DailyActivitySchema = new mongoose.Schema({
   genuineActiveMinutes: { type: Number, default: 0 },
   meaningfulActions: { type: Number, default: 0 }
 }, { timestamps: true });
-DailyActivitySchema.index({ userId: 1, date: 1 }, { unique: true });
+DailyActivitySchema.index({ userId: 1, date: -1 }, { unique: true });
 
 // WeeklyLeaderboard Schema
 const WeeklyLeaderboardSchema = new mongoose.Schema({

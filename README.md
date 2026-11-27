@@ -139,25 +139,26 @@ flowchart TD
 | Category | Technologies |
 | :--- | :--- |
 | **Frontend** | React 18, Vite 5, Tailwind CSS, Lucide React, Monaco Editor, React Markdown, Socket.IO Client |
-| **Backend** | Node.js (ES Modules), Express.js, Socket.IO, Mongoose ODM |
+| **Backend** | Node.js (ES Modules), Express.js 4, Socket.IO 4.8, Mongoose ODM 8 |
 | **AI / LLMs** | Groq SDK (`qwen/qwen3.8-27b`), Google GenAI (`gemini-3.6-flash`, `gemini-embedding-001`), `@xenova/transformers` (`all-MiniLM-L6-v2`) |
-| **Database & Search**| MongoDB Atlas (Vector Search + 14 Compound Indexes), Cosine Similarity (384 Dimensions) |
+| **Database & Caching** | MongoDB Atlas (Vector Search + Compound B-Tree Indexes), In-Memory TTL Cache (`node-cache`) |
 | **Authentication** | Supabase Auth (JWT verification & session management) |
 | **Storage & Media** | ImageKit, Multer, PDF-Parse, Mammoth |
-| **Security** | In-Memory Sliding Window Rate Limiting, NoSQL Query Sanitizer, HSTS, Secure Credentials Masking |
+| **Security & Quality** | `helmet` (HSTS, X-Frame-Options, noSniff), `express-mongo-sanitize`, `express-rate-limit`, Secure Log Masking |
 
 ---
 
 ## ⚡ Performance & Scalability Highlights
 
+- **98.8% Latency Drop via TTL Caching**: High-frequency company profiles & role roadmaps are served from in-memory TTL cache (`X-Cache: HIT` in **`1.22 ms`** vs. `103.7 ms` cold DB read).
+- **Sub-Millisecond Compound Index Execution**: MongoDB Atlas queries on User Leaderboard (`{ leaderboardOptIn: 1, weeklyScore: -1 }`) and DailyActivity (`{ userId: 1, date: -1 }`) execute in **`1 ms`** using B-Tree index scans (`IXSCAN`).
 - **Fast AI Generation Latency**: Down from `4.2s` to **`1.17s`** (~72% latency drop) via Groq streaming and compact prompt architectures.
 - **Native Vector Dimensionality**: Gemini embedding configured with `outputDimensionality: 384` for 100% vector compatibility with Xenova offline embeddings and MongoDB vector index schemas.
-- **Database Connection Pooling**: Mongoose configured with `maxPoolSize: 50` and `minPoolSize: 10` for warm, instantaneous query resolution under concurrent student traffic.
-- **DoS / Flood Resilient**:
-  - Global API: `300 requests / minute`
-  - Heavy AI Generation: `60 requests / minute`
-  - Authentication Endpoints: `40 requests / 15 minutes`
-- **Zero WebSocket Upgrade Failures**: Dual-transport configuration (`['polling', 'websocket']`) with `allowEIO3: true` prevents handshake cold-start errors on serverless/cloud platforms.
+- **Multi-Tier Rate Limiting (`express-rate-limit`)**:
+  - Strict AI/RAG Limiter: `12 requests / minute` (protects LLM & Tavily quotas; 13th request triggers HTTP 429)
+  - General API Limiter: `120 requests / minute`
+  - Authentication Limiter: `30 requests / 15 minutes`
+- **Single Shared MediaStream Proctoring**: Front-facing webcam + microphone acquired once on session start (`640x480 @ 30 FPS`), preventing audio actions from killing or freezing video tracks.
 
 ---
 

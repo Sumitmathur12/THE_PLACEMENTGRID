@@ -93,6 +93,45 @@ export default function MockInterviewPage({ user, token }) {
   const [socket, setSocket] = useState(null);
   const [liveReaction, setLiveReaction] = useState('');
   const [isStreamingReaction, setIsStreamingReaction] = useState(false);
+  const [sharedStream, setSharedStream] = useState(null);
+
+  // Single Shared MediaStream Architecture (Webcam + Mic acquired once on session start)
+  useEffect(() => {
+    if (view !== 'session') return;
+    let activeStream = null;
+
+    const acquireMedia = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 640, height: 480, facingMode: 'user' },
+          audio: true
+        });
+        activeStream = stream;
+        setSharedStream(stream);
+      } catch (err) {
+        console.warn('Full audio/video stream acquisition failed, trying video only:', err.message);
+        try {
+          const videoStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 480, facingMode: 'user' },
+            audio: false
+          });
+          activeStream = videoStream;
+          setSharedStream(videoStream);
+        } catch (fallbackErr) {
+          console.warn('Webcam devices unavailable:', fallbackErr.message);
+        }
+      }
+    };
+
+    acquireMedia();
+
+    return () => {
+      if (activeStream) {
+        activeStream.getTracks().forEach((track) => track.stop());
+      }
+      setSharedStream(null);
+    };
+  }, [view]);
 
   useEffect(() => {
     // In dev: vite proxy handles /socket.io → localhost:5500 (ws:true in vite.config.js).
@@ -107,25 +146,32 @@ export default function MockInterviewPage({ user, token }) {
     });
     setSocket(s);
 
-    s.on('ai_chunk', (payload) => {
+    const onChunk = (payload) => {
       const content = typeof payload === 'string' ? payload : payload?.content || '';
       if (payload?.type === 'REACTION' || typeof payload === 'string') {
         setLiveReaction((prev) => prev + content);
       }
-    });
+    };
 
-    s.on('ai_complete', (payload) => {
+    const onComplete = (payload) => {
       if (!payload || payload?.type === 'REACTION') {
         setIsStreamingReaction(false);
       }
-    });
+    };
 
-    s.on('ai_error', (err) => {
+    const onError = (err) => {
       setIsStreamingReaction(false);
       console.warn('Socket reaction error:', err);
-    });
+    };
+
+    s.on('ai_chunk', onChunk);
+    s.on('ai_complete', onComplete);
+    s.on('ai_error', onError);
 
     return () => {
+      s.off('ai_chunk', onChunk);
+      s.off('ai_complete', onComplete);
+      s.off('ai_error', onError);
       s.disconnect();
     };
   }, []);
@@ -1308,6 +1354,7 @@ export default function MockInterviewPage({ user, token }) {
               isListening={isListening}
               interviewState={interviewState}
               socket={socket}
+              sharedStream={sharedStream}
             />
 
             <div className="bg-white p-4 rounded-xl border border-cream-300 shadow-paper space-y-2.5">

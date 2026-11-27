@@ -7,25 +7,25 @@ import { logGenuineActivity } from '../services/activityService.js';
 const router = express.Router();
 
 // Get all available roadmap domains (dynamic custom paths + default fallbacks)
-router.get('/', async (req, res) => {
+router.get('/', async (req, res, next) => {
   try {
-    const roadmaps = await Roadmap.find({}, 'domain');
+    const roadmaps = await Roadmap.find({}, 'domain').lean();
     const customDomains = roadmaps.map(r => r.domain);
     const defaultDomains = ['SDE', 'Data Analyst', 'Product Manager', 'Consulting'];
     const uniqueDomains = Array.from(new Set([...defaultDomains, ...customDomains]));
     return res.json(uniqueDomains);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 
 // Get current user's generated roadmaps
-router.get('/my', requireAuth, async (req, res) => {
+router.get('/my', requireAuth, async (req, res, next) => {
   try {
-    const roadmaps = await Roadmap.find({ userId: req.user._id }).sort({ updatedAt: -1 });
+    const roadmaps = await Roadmap.find({ userId: req.user._id }).sort({ updatedAt: -1 }).lean();
     return res.json(roadmaps);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    next(error);
   }
 });
 

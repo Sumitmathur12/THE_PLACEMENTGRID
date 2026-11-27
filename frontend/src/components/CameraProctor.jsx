@@ -1,16 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, ShieldAlert, CheckCircle, VideoOff } from 'lucide-react';
+import { Camera, VideoOff } from 'lucide-react';
 
-export default function CameraProctor({ onLogAdded, isListening = false, interviewState = 'READY_TO_ANSWER', socket = null }) {
+export default function CameraProctor({
+  onLogAdded,
+  isListening = false,
+  interviewState = 'READY_TO_ANSWER',
+  socket = null,
+  sharedStream = null
+}) {
   const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const [stream, setStream] = useState(null);
+  const localStreamRef = useRef(null);
+  const [stream, setStream] = useState(sharedStream);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [integrityScore, setIntegrityScore] = useState(100);
   const [faceCheckStatus, setFaceCheckStatus] = useState('Initializing...');
 
-  // Helper to dispatch proctor event locally and over Socket.IO
+  // Sync with shared stream acquired by parent
+  useEffect(() => {
+    if (sharedStream) {
+      setStream(sharedStream);
+      setCameraActive(true);
+      setCameraError(false);
+      setFaceCheckStatus('Verified Presence (30 FPS)');
+    }
+  }, [sharedStream]);
+
+  // Dispatch proctor events locally and over Socket.IO without triggering full re-renders
   const emitLog = (event, details) => {
     const logItem = {
       event,
@@ -27,8 +43,14 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
     }
   };
 
-  // Start webcam feed with fallback constraints
+  // Local fallback camera initializer if parent didn't pass sharedStream
   const startCamera = async () => {
+    if (sharedStream) {
+      setStream(sharedStream);
+      setCameraActive(true);
+      setCameraError(false);
+      return;
+    }
     try {
       setCameraError(false);
       setFaceCheckStatus('Requesting Camera Access...');
@@ -36,65 +58,41 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
       let mediaStream;
       try {
         mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            facingMode: 'user'
-          },
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
           audio: false
         });
       } catch (constraintErr) {
-        console.warn('Standard constraints failed, retrying with basic video constraint:', constraintErr.message);
         mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
 
-      streamRef.current = mediaStream;
+      localStreamRef.current = mediaStream;
       setStream(mediaStream);
       setCameraActive(true);
       setFaceCheckStatus('Verified Presence (30 FPS)');
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        videoRef.current.play().catch(playErr => {
-          console.warn('Camera video auto-play warning:', playErr.message);
-        });
-      }
     } catch (err) {
       console.warn('Webcam access denied or unavailable:', err.message);
       setCameraError(true);
       setCameraActive(false);
       setFaceCheckStatus('Webcam Unavailable (Practice Mode)');
-      
-      // Fallback: log a light warning but allow the student to practice
       emitLog('webcam-missing', 'Webcam not started (Practice session running in webcam-free mode)');
     }
   };
 
-  // Ensure stream stays bound whenever video element or stream updates
+  // Reliable video element playback synchronization
   useEffect(() => {
     if (videoRef.current && stream) {
       videoRef.current.srcObject = stream;
-      videoRef.current.play().catch(err => {
-        console.warn('Webcam stream play error:', err.message);
+      videoRef.current.play().catch(playErr => {
+        console.warn('Camera video auto-play notice:', playErr.message);
       });
     }
   }, [stream, cameraActive]);
 
-  // Stop camera feed
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
-    setStream(null);
-    setCameraActive(false);
-  };
-
   useEffect(() => {
-    // Start camera immediately on load
-    startCamera();
+    if (!sharedStream) {
+      startCamera();
+    }
 
-    // 1. Tab-Switch (Visibility) tracking
     const handleVisibilityChange = () => {
       if (document.hidden) {
         setIntegrityScore(prev => Math.max(0, prev - 15));
@@ -102,41 +100,40 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
       }
     };
 
-    // 2. Window Blur (Focus out) tracking
     const handleWindowBlur = () => {
       setIntegrityScore(prev => Math.max(0, prev - 15));
       emitLog('tab-switch', 'Focus shifted away from the application viewport (possible search).');
     };
 
-    // 3. Clipboard copy-paste intercept
     const handleCopyPaste = (e) => {
       e.preventDefault();
       setIntegrityScore(prev => Math.max(0, prev - 25));
       emitLog('copy-paste', `Blocked clipboard attempt: '${e.type}' event registered.`);
     };
 
-    // Attach listeners
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('copy', handleCopyPaste);
     document.addEventListener('paste', handleCopyPaste);
 
     return () => {
-      stopCamera();
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach(track => track.stop());
+        localStreamRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('copy', handleCopyPaste);
       document.removeEventListener('paste', handleCopyPaste);
     };
-  }, []); // empty dependency array prevents infinite restart/stop loops
+  }, [sharedStream]);
 
-  // Handle manual mock triggers for presentation/testing of proctoring layers
   const triggerMockNoFace = () => {
     setIntegrityScore(prev => Math.max(0, prev - 10));
     setFaceCheckStatus('No Face Detected (Warning)');
     emitLog('no-face', 'Integrity scanner lost candidate facial landmarks/visual lock.');
     setTimeout(() => {
-      if (streamRef.current) setFaceCheckStatus('Verified Presence (30 FPS)');
+      if (stream) setFaceCheckStatus('Verified Presence (30 FPS)');
     }, 3000);
   };
 
@@ -145,7 +142,7 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
     setFaceCheckStatus('Multiple Faces Detected');
     emitLog('multiple-faces', 'Integrity scanner flagged secondary face present in field-of-view.');
     setTimeout(() => {
-      if (streamRef.current) setFaceCheckStatus('Verified Presence (30 FPS)');
+      if (stream) setFaceCheckStatus('Verified Presence (30 FPS)');
     }, 3000);
   };
 
@@ -181,7 +178,7 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
         </div>
       </div>
 
-      {/* Webcam Viewfinder */}
+      {/* Persistent Webcam Viewfinder (Non-blocking fallback guarantees video stays visible) */}
       <div className="relative w-full aspect-video max-w-full bg-charcoal-900 rounded-lg overflow-hidden flex items-center justify-center border border-cream-300">
         <video
           ref={videoRef}
@@ -192,13 +189,11 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
         />
         {cameraActive && !cameraError ? (
           <>
-            {/* Green glowing scan outline to show scanner active */}
             <div className="absolute inset-x-0 top-0 h-[2px] bg-green-500/80 animate-[bounce_3s_infinite] shadow-[0_0_8px_#22c55e]"></div>
             <div className="absolute bottom-2 left-2 bg-charcoal-900/60 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-sm flex items-center gap-1">
               <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-ping"></span>
               <span>{faceCheckStatus}</span>
             </div>
-            {/* Live FPS & Resolution Indicator for Recruiter / Viva demo */}
             <div className="absolute top-2 right-2 bg-charcoal-900/70 text-emerald-400 font-mono text-[9px] px-1.5 py-0.5 rounded border border-emerald-500/30 flex items-center gap-1 backdrop-blur-sm">
               <span className="w-1 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
               LIVE PROCTOR | 30 FPS
@@ -222,7 +217,7 @@ export default function CameraProctor({ onLogAdded, isListening = false, intervi
         )}
       </div>
 
-      {/* Presentation Controls (Manual triggers to test alerts in viva/demo) */}
+      {/* Integrity simulation controls for testing and presentations */}
       <div className="flex gap-2">
         <button
           onClick={triggerMockNoFace}

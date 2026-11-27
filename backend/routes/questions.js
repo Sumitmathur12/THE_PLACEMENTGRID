@@ -660,6 +660,7 @@ int main() {
       const { execSync } = await import('child_process');
       const fs = await import('fs');
       const path = await import('path');
+      const os = await import('os');
       
       try {
         for (const tc of testCases) {
@@ -671,12 +672,11 @@ args = [${tc.input}]
 result = twoSum(*args)
 print(json.dumps(result))
 `;
-          // Write to a temporary file in scratch directory
-          const scratchDir = 'C:\\Users\\SUMIT MATHUR\\.gemini\\antigravity\\brain\\1809a823-b513-4ca6-bb47-a34bc63b4408\\scratch';
+          const scratchDir = path.join(os.tmpdir(), 'placementgrid_runner');
           if (!fs.existsSync(scratchDir)) {
             fs.mkdirSync(scratchDir, { recursive: true });
           }
-          const tempFile = path.join(scratchDir, `temp_${Date.now()}.py`);
+          const tempFile = path.join(scratchDir, `temp_${Date.now()}_${Math.random().toString(36).substring(7)}.py`);
           fs.writeFileSync(tempFile, wrapperCode);
           
           let stdout = '';
@@ -819,7 +819,8 @@ router.get('/bookmarks', requireAuth, async (req, res) => {
     const { BookmarkedQuestion } = await import('../models/Schemas.js');
     const bookmarks = await BookmarkedQuestion.find({ userId: req.user._id })
       .populate('questionId')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
     return res.json(bookmarks);
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -829,7 +830,7 @@ router.get('/bookmarks', requireAuth, async (req, res) => {
 router.get('/bookmarks/ids', requireAuth, async (req, res) => {
   try {
     const { BookmarkedQuestion } = await import('../models/Schemas.js');
-    const bookmarks = await BookmarkedQuestion.find({ userId: req.user._id }).select('questionId');
+    const bookmarks = await BookmarkedQuestion.find({ userId: req.user._id }).select('questionId').lean();
     const ids = bookmarks.map(b => b.questionId.toString());
     return res.json(ids);
   } catch (error) {

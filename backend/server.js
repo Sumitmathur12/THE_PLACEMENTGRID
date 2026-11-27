@@ -17,18 +17,17 @@ import interviewsRouter from './routes/interviews.js';
 import profileRouter from './routes/profile.js';
 import experiencesRouter from './routes/experiences.js';
 
+import helmet from 'helmet';
+import mongoSanitize from 'express-mongo-sanitize';
 import { 
-  securityHeaders, 
-  sanitizeInputs, 
-  globalApiLimiter, 
-  authLimiter, 
-  aiGenerationLimiter 
-} from './middleware/security.js';
+  strictAiLimiter, 
+  generalApiLimiter, 
+  authLimiter 
+} from './middleware/rateLimiter.js';
+import { errorHandler } from './middleware/errorHandler.js';
 
-// Load environment variables
 dotenv.config();
 
-// Verify search credentials at startup
 if (!process.env.TAVILY_API_KEY) {
   console.error('\n==================================================');
   console.error('FATAL STARTUP ERROR: Tavily Search API key is missing in .env!');
@@ -40,18 +39,23 @@ if (!process.env.TAVILY_API_KEY) {
 const app = express();
 const PORT = process.env.PORT || 5500;
 
-// Warn if NODE_ENV is not set to production (Render must set NODE_ENV=production via Dashboard env vars)
 if (process.env.NODE_ENV !== 'production') {
   console.warn('[WARN] NODE_ENV is not "production". Set NODE_ENV=production in your Render environment variables.');
 }
 
-// Wrap Express in a plain HTTP server so Socket.io (used for the optional
-// live-streamed interviewer reaction in the Mock Interview section) can
-// attach to the exact same port — no separate server/port needed.
 const httpServer = http.createServer(app);
 
-// 1. Apply Security Headers & CORS
-app.use(securityHeaders);
+// 1. Security & Transport Hardening (Helmet + HSTS + NoSQL Sanitization)
+app.use(helmet({
+  hsts: {
+    maxAge: 31536000,
+    includeSubDomains: true,
+    preload: true
+  },
+  frameguard: { action: 'sameorigin' },
+  noSniff: true,
+  contentSecurityPolicy: false
+}));
 
 const ALLOWED_ORIGINS = [
   process.env.CLIENT_URL || 'https://the-placementgrid.vercel.app',
@@ -62,7 +66,6 @@ const ALLOWED_ORIGINS = [
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (curl, Postman, server-to-server)
     if (!origin) return callback(null, true);
     if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
     callback(new Error(`CORS: origin '${origin}' not allowed`));
@@ -70,32 +73,33 @@ app.use(cors({
   credentials: true
 }));
 
-// 2. Request Body Payload Size Hardening (DoS protection)
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// 2. Request body limits & NoSQL Injection mitigation
+app.use(express.json({ limit: '50kb' }));
+app.use(express.urlencoded({ extended: true, limit: '50kb' }));
+app.use(mongoSanitize({ replaceWith: '_' }));
 
-// 3. NoSQL Injection & Input Sanitization
-app.use(sanitizeInputs);
+// 3. Multi-tier Rate Limiting
+app.use('/api', generalApiLimiter);
+app.use('/api/companies/add', strictAiLimiter);
+app.use('/api/companies/:id/role-roadmap', strictAiLimiter);
+app.use('/api/questions/practice', strictAiLimiter);
+app.use('/api/interviews', strictAiLimiter);
 
-// 4. Global API Rate Limiting (300 req / min per IP)
-app.use('/api', globalApiLimiter);
-
-// Request logger middleware
+// Request logger
 app.use((req, res, next) => {
   console.log(`[${new Date().toLocaleTimeString()}] ${req.method} ${req.url}`);
   next();
 });
 
-// Register REST endpoints with targeted rate limiting
+// 4. REST Endpoints
 app.use('/api/auth', authLimiter, authRouter);
 app.use('/api/companies', companiesRouter);
 app.use('/api/roadmaps', roadmapsRouter);
-app.use('/api/questions', aiGenerationLimiter, questionsRouter);
-app.use('/api/interviews', aiGenerationLimiter, interviewsRouter);
+app.use('/api/questions', questionsRouter);
+app.use('/api/interviews', interviewsRouter);
 app.use('/api/profile', profileRouter);
 app.use('/api/experiences', experiencesRouter);
 
-// Base Status Route
 app.get('/api/status', (req, res) => {
   res.json({
     status: 'online',
@@ -106,11 +110,8 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// Global Error Handler
-app.use((err, req, res, next) => {
-  console.error('Unhandled Server Error:', err.message);
-  res.status(500).json({ error: 'Internal Server Error', details: err.message });
-});
+// Centralized error handling
+app.use(errorHandler);
 
 // Start DB connection, run seeding, and fire up server
 const startServer = async () => {

@@ -13,7 +13,7 @@ router.get('/', async (req, res) => {
     if (company) {
       query.company = new RegExp(`^${company}$`, 'i');
     }
-    const experiences = await InterviewExperience.find(query).sort({ date: -1 });
+    const experiences = await InterviewExperience.find(query).sort({ date: -1 }).lean();
     return res.json(experiences);
   } catch (error) {
     return res.status(500).json({ error: error.message });
@@ -114,6 +114,7 @@ router.get('/leaderboard', async (req, res) => {
         .sort({ [sortField]: -1 })
         .skip(skip)
         .limit(limit)
+        .lean()
     ]);
 
     const leaderboard = users.map((u, idx) => {
